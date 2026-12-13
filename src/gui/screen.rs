@@ -109,6 +109,7 @@ impl Backup {
                     .align_y(Alignment::Center)
                     .push(button::backup_preview(operation, self.log.is_filtered()))
                     .push(button::backup(operation, self.log.is_filtered()))
+                    .push(button::share_sync(operation))
                     .push(button::toggle_all_scanned_games(
                         self.log.all_visible_entries_selected(
                             config,
@@ -210,6 +211,7 @@ impl Restore {
                         ),
                         self.log.is_filtered(),
                     ))
+                    .push(button::share_sync(operation))
                     .push(button::validate_backups(operation))
                     .push(button::filter(self.log.search.show)),
             )

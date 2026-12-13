@@ -1140,7 +1140,7 @@ pub fn compare_games(
     }
 }
 
-fn compare_games_by_name(name1: &str, name2: &str) -> std::cmp::Ordering {
+pub fn compare_games_by_name(name1: &str, name2: &str) -> std::cmp::Ordering {
     name1.to_lowercase().cmp(&name2.to_lowercase()).then(name1.cmp(name2))
 }
 

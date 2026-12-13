@@ -318,6 +318,32 @@ pub enum Subcommand {
         #[clap()]
         games: Vec<String>,
     },
+    /// Two-way sync with a shared backup folder, keeping whichever save is newest
+    ///
+    /// Point every PC's backup path at the same folder (for example a network share).
+    /// For each game, if this PC's save files are newer than the latest backup on the share,
+    /// they are backed up; if the share is newer, it is restored to this PC.
+    /// Local files are copied to `<config dir>/sync-safety` before being overwritten.
+    Sync {
+        /// List out what would happen, but don't actually do it.
+        #[clap(long)]
+        preview: bool,
+
+        /// The shared backup folder.
+        /// When not specified, this defers to the backup path in the config file.
+        #[clap(long, value_parser = parse_strict_path)]
+        path: Option<StrictPath>,
+
+        /// Don't ask for confirmation.
+        #[clap(long)]
+        force: bool,
+
+        /// Only sync these specific games.
+        /// When not specified, games unchecked in the GUI are skipped
+        /// (Backup screen for uploading, Restore screen for downloading).
+        #[clap()]
+        games: Vec<String>,
+    },
     /// Generate shell completion scripts
     Complete {
         #[clap(subcommand)]
@@ -676,6 +702,7 @@ impl Subcommand {
         match self {
             Self::Backup { force, .. } => *force,
             Self::Restore { force, .. } => *force,
+            Self::Sync { force, .. } => *force,
             Self::Validate { .. } => false,
             Self::Complete { .. } => false,
             Self::Backups { .. } => false,
@@ -695,6 +722,7 @@ impl Subcommand {
         match self {
             Self::Backup { gui, .. } => *gui,
             Self::Restore { gui, .. } => *gui,
+            Self::Sync { .. } => false,
             Self::Validate { .. } => false,
             Self::Complete { .. } => false,
             Self::Backups { .. } => false,

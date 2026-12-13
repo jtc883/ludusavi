@@ -244,6 +244,8 @@ pub struct App {
     custom_games_screen: screen::CustomGames,
     operation_should_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     operation_steps: Vec<OperationStep>,
+    /// A newest-wins sync with the shared folder is in progress.
+    share_sync_running: bool,
     operation_steps_active: usize,
     progress: Progress,
     backups_to_restore: HashMap<String, BackupId>,
@@ -484,7 +486,10 @@ impl App {
                 jump,
                 mut games,
             } => {
-                if !self.operation.idle() || (!preview && self.modals.iter().any(Modal::blocks_new_backups)) {
+                if !self.operation.idle()
+                    || self.share_sync_running
+                    || (!preview && self.modals.iter().any(Modal::blocks_new_backups))
+                {
                     return Task::none();
                 }
 
@@ -998,7 +1003,7 @@ impl App {
         match phase {
             RestorePhase::Confirm { games } => self.show_modal(Modal::ConfirmRestore { games }),
             RestorePhase::Start { preview, mut games } => {
-                if !self.operation.idle() {
+                if !self.operation.idle() || self.share_sync_running {
                     return Task::none();
                 }
 
@@ -3818,6 +3823,80 @@ impl App {
             Message::ShowScanActiveGames => self.show_modal(Modal::ActiveScanGames),
             Message::CopyText(text) => iced::clipboard::write(text),
             #[cfg_attr(not(windows), allow(unused))]
+            Message::ShareSync { preview } => {
+                if self.share_sync_running || !self.operation.idle() {
+                    return Task::none();
+                }
+                // A real sync is only started from the confirmation dialog of a preview.
+                if !preview && !self.modals.iter().any(|x| x.kind() == modal::Kind::ShareSync) {
+                    return Task::none();
+                }
+
+                self.share_sync_running = true;
+                let share = self.config.backup.path.clone();
+                self.close_specific_modal_alt(modal::Kind::ShareSync);
+                let show = self.show_modal(Modal::ShareSync {
+                    share: share.render(),
+                    state: if preview {
+                        modal::ShareSyncState::Comparing
+                    } else {
+                        modal::ShareSyncState::Syncing
+                    },
+                    outcomes: vec![],
+                });
+
+                let mut manifest = self.manifest.get().primary.clone();
+                let config = self.config.clone();
+                let work = Task::perform(
+                    async move {
+                        manifest.incorporate_extensions(&config);
+                        crate::share_sync::synchronize(&config, &manifest, &share, &[], preview, None)
+                    },
+                    move |result| Message::ShareSyncDone { preview, result },
+                );
+
+                Task::batch([show, work])
+            }
+            Message::ShareSyncDone { preview, result } => {
+                self.share_sync_running = false;
+                self.close_specific_modal_alt(modal::Kind::ShareSync);
+
+                match result {
+                    Err(e) => self.show_error(e),
+                    Ok(outcomes) => {
+                        let changed_anything = !preview
+                            && outcomes.iter().any(|x| {
+                                matches!(
+                                    x.action,
+                                    crate::share_sync::SyncAction::BackUp | crate::share_sync::SyncAction::Restore
+                                ) && x.status == crate::share_sync::SyncStatus::Done
+                            });
+                        let show = self.show_modal(Modal::ShareSync {
+                            share: self.config.backup.path.render(),
+                            state: if preview {
+                                modal::ShareSyncState::Compared
+                            } else {
+                                modal::ShareSyncState::Synced
+                            },
+                            outcomes,
+                        });
+                        if changed_anything {
+                            // Rescan so the game list reflects the new state.
+                            Task::batch([
+                                show,
+                                self.handle_backup(BackupPhase::Start {
+                                    preview: true,
+                                    repair: false,
+                                    jump: false,
+                                    games: None,
+                                }),
+                            ])
+                        } else {
+                            show
+                        }
+                    }
+                }
+            }
             Message::OpenRegistry(item) => {
                 #[cfg(windows)]
                 {

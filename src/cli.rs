@@ -796,6 +796,58 @@ fn run_inner(
             }
             reporter.print(&restore_dir);
         }
+        Subcommand::Sync {
+            preview,
+            path,
+            force,
+            games,
+        } => {
+            let games = parse_games(games);
+            let share = path.unwrap_or_else(|| config.backup.path.clone());
+
+            if !ui::confirm(
+                &games,
+                false,
+                force,
+                preview,
+                &format!(
+                    "Synchronize saves with {} ? For each game, the newest save wins (back up or restore).",
+                    share.render()
+                ),
+            )? {
+                return Ok(());
+            }
+
+            let manifest = load_manifest(&config, &mut cache, no_manifest_update, try_manifest_update)?;
+
+            let games = if games.is_empty() {
+                games
+            } else {
+                let layout = BackupLayout::new(share.clone());
+                let mut known = manifest.primary_titles();
+                known.extend(layout.restorable_game_set());
+                let title_finder = TitleFinder::new(&config, &manifest, layout.restorable_game_set());
+                match evaluate_games(known, games, &title_finder) {
+                    Ok(games) => games,
+                    Err(games) => return Err(Error::CliUnrecognizedGames { games }),
+                }
+            };
+
+            let outcomes = crate::share_sync::synchronize(&config, &manifest, &share, &games, preview, None)?;
+
+            if outcomes.is_empty() {
+                println!("No saves found on this PC or in {}", share.render());
+            }
+            for outcome in &outcomes {
+                println!("{}", outcome.describe());
+                if matches!(outcome.status, crate::share_sync::SyncStatus::Failed(_)) {
+                    failed = true;
+                }
+                if let Some(safety) = &outcome.safety_copy {
+                    println!("    previous local files kept in: {}", safety.render());
+                }
+            }
+        }
         Subcommand::Complete { shell } => {
             let clap_shell = match shell {
                 CompletionShell::Bash => clap_complete::Shell::Bash,

@@ -578,6 +578,21 @@ pub fn restore_preview<'a>(ongoing: &Operation, filtered: bool) -> Element<'a> {
     )
 }
 
+/// Two-way, newest-wins sync with the shared backup folder.
+pub fn share_sync<'a>(ongoing: &Operation) -> Element<'a> {
+    Tooltip::new(
+        template(
+            text("Sync (newest)").width(WIDTH).align_x(alignment::Horizontal::Center),
+            ongoing.idle().then_some(Message::ShareSync { preview: true }),
+            None,
+        ),
+        text("Compare this PC with the backup folder (e.g. a network share used by all your PCs).\nFor each checked game, the newest save wins: newer local saves are backed up,\nnewer shared saves are restored. You'll see the plan before anything changes."),
+        iced::widget::tooltip::Position::Bottom,
+    )
+    .class(style::Container::Tooltip)
+    .into()
+}
+
 pub fn validate_backups<'a>(ongoing: &Operation) -> Element<'a> {
     template(
         text(match ongoing {

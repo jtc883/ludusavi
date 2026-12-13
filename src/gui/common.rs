@@ -324,6 +324,14 @@ pub enum Message {
     ShowScanActiveGames,
     CopyText(String),
     OpenRegistry(RegistryItem),
+    /// Newest-wins sync with the shared backup folder.
+    ShareSync {
+        preview: bool,
+    },
+    ShareSyncDone {
+        preview: bool,
+        result: Result<Vec<crate::share_sync::SyncOutcome>, Error>,
+    },
 }
 
 impl Message {

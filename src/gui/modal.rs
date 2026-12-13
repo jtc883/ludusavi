@@ -23,6 +23,7 @@ use crate::{
         config::{Config, Root},
         manifest,
     },
+    share_sync::{SyncAction, SyncOutcome, SyncStatus},
 };
 
 const CHANGES_PER_PAGE: usize = 500;
@@ -115,6 +116,19 @@ impl CloudModalState {
     }
 }
 
+/// Progress of a newest-wins sync with the shared backup folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareSyncState {
+    /// Comparing this PC with the share (preview).
+    Comparing,
+    /// Comparison finished; waiting for the user to confirm.
+    Compared,
+    /// Backing up / restoring.
+    Syncing,
+    /// Finished.
+    Synced,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Error,
@@ -134,6 +148,7 @@ pub enum Kind {
     ConfigureWebDavRemote,
     GameNotes,
     ActiveScanGames,
+    ShareSync,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,6 +195,11 @@ pub enum Modal {
         notes: Vec<manifest::Note>,
     },
     ActiveScanGames,
+    ShareSync {
+        share: String,
+        state: ShareSyncState,
+        outcomes: Vec<SyncOutcome>,
+    },
 }
 
 impl Modal {
@@ -202,6 +222,7 @@ impl Modal {
             Modal::ConfigureWebDavRemote { .. } => Kind::ConfigureWebDavRemote,
             Modal::GameNotes { .. } => Kind::GameNotes,
             Modal::ActiveScanGames => Kind::ActiveScanGames,
+            Modal::ShareSync { .. } => Kind::ShareSync,
         }
     }
 
@@ -223,7 +244,8 @@ impl Modal {
             | Modal::ConfirmCloudSync { .. }
             | Modal::ConfigureFtpRemote
             | Modal::ConfigureSmbRemote
-            | Modal::ConfigureWebDavRemote { .. } => true,
+            | Modal::ConfigureWebDavRemote { .. }
+            | Modal::ShareSync { .. } => true,
             Modal::Error { .. } | Modal::Errors { .. } => self.blocks_new_backups(),
             Modal::NoMissingRoots
             | Modal::ConfirmAddMissingRoots(..)
@@ -254,6 +276,14 @@ impl Modal {
             Modal::ConfigureWebDavRemote { .. } => false,
             Modal::GameNotes { .. } => false,
             Modal::ActiveScanGames => false,
+            Modal::ShareSync { .. } => false,
+        }
+    }
+
+    pub fn has_share_sync_work(&self) -> bool {
+        match self {
+            Self::ShareSync { outcomes, .. } => outcomes.iter().any(SyncOutcome::needs_work),
+            _ => false,
         }
     }
 
@@ -286,6 +316,11 @@ impl Modal {
                     ModalVariant::Confirm
                 }
             }
+            Self::ShareSync { state, .. } => match state {
+                ShareSyncState::Comparing | ShareSyncState::Syncing => ModalVariant::Loading,
+                ShareSyncState::Compared if self.has_share_sync_work() => ModalVariant::Confirm,
+                ShareSyncState::Compared | ShareSyncState::Synced => ModalVariant::Info,
+            },
         }
     }
 
@@ -331,6 +366,17 @@ impl Modal {
             Self::ConfigureWebDavRemote { .. } => RemoteChoice::WebDav.to_string(),
             Self::GameNotes { game, .. } => game.clone(),
             Self::ActiveScanGames => "".to_string(),
+            Self::ShareSync { share, state, .. } => match state {
+                ShareSyncState::Comparing => {
+                    format!("Comparing the saves on this PC with the shared folder:\n{share}\n\nThis can take a minute...")
+                }
+                ShareSyncState::Compared if self.has_share_sync_work() => format!(
+                    "Shared folder: {share}\n\nFor each game the newest save wins. These changes will be made. Continue?\n(Local files are copied to a sync-safety folder before being overwritten.)"
+                ),
+                ShareSyncState::Compared => format!("Shared folder: {share}\n\nNothing to do: no game needs to be backed up or restored."),
+                ShareSyncState::Syncing => format!("Synchronizing with {share}..."),
+                ShareSyncState::Synced => format!("Sync with {share} finished."),
+            },
         }
     }
 
@@ -342,6 +388,13 @@ impl Modal {
             | Self::BackupValidation { .. }
             | Self::GameNotes { .. }
             | Self::ActiveScanGames => Some(Message::CloseModal),
+            Self::ShareSync { state, .. } => match state {
+                ShareSyncState::Comparing | ShareSyncState::Syncing => None,
+                ShareSyncState::Compared if self.has_share_sync_work() => {
+                    Some(Message::ShareSync { preview: false })
+                }
+                ShareSyncState::Compared | ShareSyncState::Synced => Some(Message::CloseModal),
+            },
             Self::Exiting | Self::Loading => None,
             Self::ConfirmBackup { games } => Some(Message::Backup(BackupPhase::Start {
                 preview: false,
@@ -468,7 +521,8 @@ impl Modal {
             | Self::ConfigureSmbRemote { .. }
             | Self::ConfigureWebDavRemote { .. }
             | Self::GameNotes { .. }
-            | Self::ActiveScanGames => vec![],
+            | Self::ActiveScanGames
+            | Self::ShareSync { .. } => vec![],
         }
     }
 
@@ -570,6 +624,23 @@ impl Modal {
                     )
                 });
             }
+            Self::ShareSync { outcomes, .. } => {
+                let in_sync = outcomes
+                    .iter()
+                    .filter(|x| x.action == SyncAction::InSync && x.status == SyncStatus::Done)
+                    .count();
+                col = col
+                    .push_if(in_sync > 0, || text(format!("{in_sync} game(s) already in sync")))
+                    .push(
+                        outcomes
+                            .iter()
+                            .filter(|x| !(x.action == SyncAction::InSync && x.status == SyncStatus::Done))
+                            .fold(
+                                Column::new().width(Length::Fill).align_x(Alignment::Start).spacing(6),
+                                |parent, outcome| parent.push(text(outcome.describe())),
+                            ),
+                    );
+            }
             Self::ActiveScanGames => {
                 if let Some(games) = operation.active_games() {
                     let now = chrono::Utc::now();
@@ -662,7 +733,8 @@ impl Modal {
             | Self::ConfigureSmbRemote { .. }
             | Self::ConfigureWebDavRemote { .. }
             | Self::GameNotes { .. }
-            | Self::ActiveScanGames => (),
+            | Self::ActiveScanGames
+            | Self::ShareSync { .. } => (),
         }
     }
 
@@ -702,7 +774,8 @@ impl Modal {
             | Self::ConfigureSmbRemote { .. }
             | Self::ConfigureWebDavRemote { .. }
             | Self::GameNotes { .. }
-            | Self::ActiveScanGames => (),
+            | Self::ActiveScanGames
+            | Self::ShareSync { .. } => (),
         }
     }
 
@@ -726,7 +799,8 @@ impl Modal {
             | Self::ConfigureSmbRemote { .. }
             | Self::ConfigureWebDavRemote { .. }
             | Self::GameNotes { .. }
-            | Self::ActiveScanGames => (),
+            | Self::ActiveScanGames
+            | Self::ShareSync { .. } => (),
         }
     }
 
@@ -748,13 +822,14 @@ impl Modal {
             | Self::ConfigureSmbRemote { .. }
             | Self::ConfigureWebDavRemote { .. }
             | Self::GameNotes { .. }
-            | Self::ActiveScanGames => false,
+            | Self::ActiveScanGames
+            | Self::ShareSync { .. } => false,
         }
     }
 
     pub fn body_height_portion(&self) -> u16 {
         match self {
-            Self::ConfirmCloudSync { .. } => 4,
+            Self::ConfirmCloudSync { .. } | Self::ShareSync { .. } => 4,
             Self::Error { .. }
             | Self::Errors { .. }
             | Self::Exiting

@@ -3,6 +3,28 @@ Ludusavi is a tool for backing up your PC video game save data,
 written in [Rust](https://www.rust-lang.org).
 It is cross-platform and supports multiple game stores.
 
+## Fork: newest-wins sync between PCs
+This fork adds a **Sync (newest)** button to the Backup and Restore screens
+and a matching `ludusavi sync` command.
+
+1. On every PC, set the backup folder to the same shared location,
+   such as a network share (`\\NAS\Games\ludusavi`) or a mapped drive.
+2. Tick the games you want on the Backup screen (allowed to upload)
+   and on the Restore screen (allowed to download).
+3. Click **Sync (newest)**. Ludusavi compares the newest save file on this PC
+   with the newest file in the latest backup on the share and shows a plan:
+   * this PC is newer: back it up to the share
+   * the share is newer: restore it to this PC
+   * same content: nothing to do
+   * different content but the same time: skipped as a conflict
+4. Click **Continue** to apply the plan.
+
+Before a restore overwrites a local file, a copy is kept in
+`<config folder>/sync-safety/<game>/<time>/` (with an `index.txt` of original paths).
+Keep the PCs' clocks in sync, because the comparison uses file modification times.
+
+From the command line: `ludusavi sync --preview`, `ludusavi sync`, or `ludusavi sync --force "Game Name"`.
+
 ## Features
 * Ability to back up data from more than 19,000 games plus your own custom entries.
 * Backup and restore for Steam, GOG, Epic, Heroic, Lutris, and other game libraries.
